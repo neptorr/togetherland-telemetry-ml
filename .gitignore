@@ -1,0 +1,14 @@
+# Data & secrets (never commit raw telemetry or API keys!)
+.env
+*.env
+data/events.jsonl
+data/my_real_events.jsonl
+data/telemetry_archive.parquet
+*.parquet
+*.jsonl
+outputs/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
