@@ -13,8 +13,11 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.cluster import DBSCAN
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score, classification_report
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / "data"
@@ -87,8 +90,8 @@ def load_or_simulate() -> tuple[pd.DataFrame, bool]:
 
 def run_dbscan(pos: pd.DataFrame, ax) -> pd.DataFrame:
     coords = pos[["x", "z"]].to_numpy()
-    # eps = neighborhood radius in studs; min_samples = min points to form a dense hangout zone
-    model = DBSCAN(eps=22.0, min_samples=12)
+    # eps = neighborhood radius in studs; min_samples=25 matches README & generate_assets.py
+    model = DBSCAN(eps=22.0, min_samples=25)
     pos = pos.copy()
     pos["cluster"] = model.fit_predict(coords)
 
@@ -114,10 +117,27 @@ def run_dbscan(pos: pd.DataFrame, ax) -> pd.DataFrame:
     return pos
 
 
-def run_churn_model(pos: pd.DataFrame, ax):
-    # Engineer ONE row per session (tabular ML format)
-    # Note: we intentionally EXCLUDE final story_step to avoid target leakage!
-    # In a real churn model, you predict future drop-off using only EARLY session features.
+def bootstrap_auc_ci(y_true: np.ndarray, y_prob: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
+    """95% bootstrap confidence interval for ROC-AUC to reflect small-sample uncertainty."""
+    rng = np.random.default_rng(seed)
+    scores = []
+    n = len(y_true)
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        if len(np.unique(y_true[idx])) < 2:
+            continue
+        scores.append(roc_auc_score(y_true[idx], y_prob[idx]))
+    if not scores:
+        return (float("nan"), float("nan"))
+    return (float(np.percentile(scores, 2.5)), float(np.percentile(scores, 97.5)))
+
+
+def build_session_features(pos: pd.DataFrame) -> pd.DataFrame:
+    """Build one early-session feature row per session (ts <= 16s).
+
+    Note: `final_step < 5` is a storyline drop-off proxy, NOT true player churn.
+    Social players who never do the storyline can be labeled as dropped here.
+    """
     early = pos[pos["ts"] <= 16.0].copy()
     sess = early.groupby(["session_id", "player_hash"], as_index=False).agg(
         early_samples=("ts", "count"),
@@ -132,13 +152,17 @@ def run_churn_model(pos: pd.DataFrame, ax):
     sess["z_spread"] = sess["z_spread"].fillna(0.0)
 
     if "churned_early" not in pos.columns:
-        # Derive target from live data: did player leave before reaching Step 5?
         max_steps = pos.groupby("session_id")["story_step"].max().reset_index(name="final_step")
         sess = sess.merge(max_steps, on="session_id", how="left")
         sess["churned_early"] = (sess["final_step"] < 5).astype(int)
     else:
         targets = pos.groupby("session_id")["churned_early"].first().reset_index()
         sess = sess.merge(targets, on="session_id", how="left")
+    return sess
+
+
+def run_churn_model(pos: pd.DataFrame, ax):
+    sess = build_session_features(pos)
 
     n_players = sess["player_hash"].nunique()
     n_classes = sess["churned_early"].nunique()
@@ -152,36 +176,64 @@ def run_churn_model(pos: pd.DataFrame, ax):
         print(f"\n[Part B — Churn Model] Skipped safely — {msg.replace(chr(10), ' ')}")
         ax.text(0.5, 0.5, msg, ha="center", va="center", fontsize=10, transform=ax.transAxes,
                 bbox=dict(boxstyle="round,pad=0.6", facecolor="#f3f4f6", edgecolor="#9ca3af"))
-        ax.set_title("Part B: Early Churn Predictors (Waiting for Data)")
+        ax.set_title("Part B: Storyline Drop-off Proxy (Waiting for Data)")
         ax.axis("off")
         return
 
-    feature_cols = ["early_samples", "avg_nearby", "max_nearby", "x_spread", "z_spread", "unique_realms", "early_step"]
+    # Exclude early_step by default to avoid target leakage from returning players' saved progress.
+    feature_cols = ["early_samples", "avg_nearby", "max_nearby", "x_spread", "z_spread", "unique_realms"]
     X = sess[feature_cols]
-    y = sess["churned_early"]
+    y = sess["churned_early"].to_numpy()
     groups = sess["player_hash"]
 
-    # Split by player_hash so the same player never appears in both train and test.
-    splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
-    train_idx, test_idx = next(splitter.split(X, y, groups))
+    n_splits = min(5, n_players)
+    cv = StratifiedGroupKFold(n_splits=n_splits)
 
-    X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-    y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+    models = {
+        "LogisticRegression": lambda: make_pipeline(
+            StandardScaler(), LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42)
+        ),
+        "RandomForest": lambda: RandomForestClassifier(
+            n_estimators=200, random_state=42, class_weight="balanced"
+        ),
+    }
 
-    clf = RandomForestClassifier(n_estimators=200, random_state=42, class_weight="balanced")
-    clf.fit(X_train, y_train)
+    print(f"\n[Part B — Storyline Drop-off Proxy] {n_splits}-fold StratifiedGroupKFold (n_sessions={len(sess)}, n_players={n_players})")
+    print("  NOTE: Behavioral-only features (early_step excluded to prevent leakage).")
 
-    probs = clf.predict_proba(X_test)[:, 1]
-    preds = clf.predict(X_test)
-    auc = roc_auc_score(y_test, probs)
+    rf_importances = []
+    rf_oof_prob = np.zeros(len(sess))
+    rf_valid = np.zeros(len(sess), dtype=bool)
+    for name, builder in models.items():
+        fold_aucs = []
+        oof_prob = np.zeros(len(sess))
+        oof_pred = np.zeros(len(sess), dtype=int)
+        valid_mask = np.zeros(len(sess), dtype=bool)
+        for tr_idx, te_idx in cv.split(X, y, groups):
+            if len(np.unique(y[te_idx])) < 2 or len(np.unique(y[tr_idx])) < 2:
+                continue
+            model = builder()
+            model.fit(X.iloc[tr_idx], y[tr_idx])
+            probs = model.predict_proba(X.iloc[te_idx])[:, 1]
+            oof_prob[te_idx] = probs
+            oof_pred[te_idx] = (probs >= 0.5).astype(int)
+            valid_mask[te_idx] = True
+            fold_aucs.append(roc_auc_score(y[te_idx], probs))
+            if name == "RandomForest":
+                rf_importances.append(model.feature_importances_)
 
-    print(f"\n[Part B — Churn Model] Test ROC-AUC: {auc:.3f}")
-    print(classification_report(y_test, preds, target_names=["Completed", "Dropped"]))
+        ci_lo, ci_hi = bootstrap_auc_ci(y[valid_mask], oof_prob[valid_mask])
+        print(f"  {name:20s}: ROC-AUC = {np.mean(fold_aucs):.3f} ± {np.std(fold_aucs):.3f} (OOF 95% CI: [{ci_lo:.3f}, {ci_hi:.3f}])")
+        if name == "RandomForest":
+            rf_oof_prob = oof_prob
+            rf_valid = valid_mask
+            print(classification_report(y[valid_mask], oof_pred[valid_mask], target_names=["Step>=5", "Step<5"]))
 
-    importances = pd.Series(clf.feature_importances_, index=feature_cols).sort_values()
+    mean_auc = roc_auc_score(y[rf_valid], rf_oof_prob[rf_valid])
+    importances = pd.Series(np.mean(rf_importances, axis=0), index=feature_cols).sort_values()
     importances.plot(kind="barh", ax=ax, color="#2563eb")
-    ax.set_title(f"Part B: Early Churn Predictors (ROC-AUC={auc:.2f})")
-    ax.set_xlabel("Random Forest Feature Importance")
+    ax.set_title(f"Part B: Behavioral Drop-off Proxy (OOF AUC={mean_auc:.2f})")
+    ax.set_xlabel("Mean Random Forest Feature Importance (5-fold CV)")
     ax.grid(True, axis="x", alpha=0.3)
 
 

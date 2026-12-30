@@ -16,6 +16,7 @@ Then (when testing with a public tunnel like ngrok/cloudflared or deployed host)
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -26,8 +27,8 @@ DATA_DIR = Path(__file__).parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 EVENTS_FILE = DATA_DIR / "events.jsonl"
 
-# Optional shared secret header (set to a strong string in production)
-INGEST_TOKEN = ""
+# Required shared secret token loaded from environment (fail closed if unset).
+INGEST_TOKEN = os.environ.get("INGEST_TOKEN", "").strip()
 
 app = FastAPI(title="Togetherland Telemetry Collector", version="1.0")
 
@@ -52,7 +53,13 @@ def stats():
 
 @app.post("/events")
 def ingest_events(batch: EventBatch, x_ingest_token: str = Header(default="")):
-    if INGEST_TOKEN and x_ingest_token != INGEST_TOKEN:
+    token = os.environ.get("INGEST_TOKEN", INGEST_TOKEN).strip()
+    if not token:
+        raise HTTPException(
+            status_code=503,
+            detail="Collector authentication is not configured (set INGEST_TOKEN env var).",
+        )
+    if x_ingest_token != token:
         raise HTTPException(status_code=401, detail="Invalid ingest token")
 
     # Append each row as one JSON line (safe, fast, streaming-friendly)

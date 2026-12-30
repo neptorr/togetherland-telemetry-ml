@@ -44,27 +44,31 @@ I built this as a hands-on Data Science & AI project to practice real data engin
 ### 1. Spatial Hangout Discovery (`DBSCAN`)
 Running `DBSCAN` (`eps=22 studs, min_samples=25`) on live Main Island coordinates automatically discovers **57 dense hangout clusters** (`3,056` wanderer/noise points), revealing the top organic gathering spots without needing to hard-code `K` like K-Means.
 
-### 2. Early Drop-Off Model & Target Leakage Catch (`RandomForest` + `SHAP`)
-Splitting by `player_hash` (`GroupShuffleSplit`) to prevent player leakage, my first churn model achieved a suspicious **`ROC-AUC = 1.000`**. Inspecting `SHAP` immediately caught why:
+### 2. Early Drop-Off Model & Target Leakage Catch (`RandomForest` + `LogisticRegression` + `SHAP`)
+Splitting by `player_hash` to prevent player leakage, my first model achieved a suspicious **`ROC-AUC = 1.000`**. Inspecting `SHAP` immediately caught why:
 - **`early_step`** dominated with mean `|SHAP| = 0.475` (every other feature was `≤ 0.011`) — a classic **target-leakage proxy**, because returning players *already* have `StoryStep >= 5` saved at `ts = 0`!
-- After removing `early_step` to train a **leakage-free behavioral model**, honest performance dropped to **`ROC-AUC = 0.674`**, and real behavioral signals emerged:
-  - `avg_nearby` (`0.054` mean `|SHAP|`) — social players stay longer
-  - `x_spread` (`0.047`) & `z_spread` (`0.017`) — early movement/exploration
-  - `early_samples` (`0.042`) — early session engagement
+- After removing `early_step`, a single `GroupShuffleSplit` gave **`ROC-AUC = 0.674`**, showing `avg_nearby` (`0.054`), `x_spread` (`0.047`), and `early_samples` (`0.042`) as the top behavioral signals.
+- **Checking variance with 5-fold `StratifiedGroupKFold` (`n_sessions=292, n_players=81`):**
+  - `LogisticRegression` baseline: **`0.541 ± 0.112`** (pooled OOF 95% CI: `[0.334, 0.493]`)
+  - `RandomForest`: **`0.568 ± 0.120`** (pooled OOF 95% CI: `[0.393, 0.567]`)
+  - The wide confidence intervals show that the single-split `0.674` was optimistic — with only 81 unique players, early 16-second features alone are **not yet reliable enough for production prediction**.
 
 ![DBSCAN Hangout Discovery & Churn Leakage Audit](assets/ml_hangouts_churn.png)
 
 ![SHAP Explainability: Diagnosing Target Leakage](assets/shap_leakage_audit.png)
 
-### 3. Product Insights from the Live Logs
-- **Storyline Step 1 bottleneck:** Step 1 accounts for the bulk of position dwell time (`60,247` rows across all samples) and triggered **626 `stuck` hints** from *Rain* (56.7% of all `1,104` hints).
-- **Power analysis for A/B test:** Detecting a `+10 pp` lift (`40% → 50%` Step 1 completion, `α = 0.05`, `80%` power) requires **~388 players per variant (`776` total)**.
+### 3. Product Insights & Experiment Design
+- **Storyline Step 1 bottleneck:** Step 1 accounts for the bulk of position dwell time (`57,709` `pos_sample` rows) and triggered **626 `stuck` hints** from *Rain* (56.7% of all `1,104` hints).
+- **Power analysis for planned A/B test (not yet run):** Detecting a `+10 pp` lift (`40% → 50%` Step 1 completion, `α = 0.05`, `80%` power) requires **~388 players per variant (`776` total)**. The counts in `explain_and_abtest.py` (`n=400/variant`) are **illustrative example numbers**, not live experiment results.
 - **Guitar dominates live music:** `347 / 372` plays (`Guitar / Hindi`: 180, `Guitar / English`: 136 vs. `DJZone`: 25).
 - **Top themes:** `Night` (163), `Aurora Borealis` (69), `Aurora Nights` (30), `Sakura` (18), `Sunset` (13).
 
-### 4. Data-Quality Notes (Caught in Audit)
-- `AFK` samples logged `0 (0.0%)` — `AFKHandler` likely uses a different attribute name than `IsAFK`.
-- Story steps `4` and `5` have `0` rows in this window (jumps from Step `3 → 6`), worth auditing in the storyline script.
+### 4. Limitations & Next Steps
+- **Small effective sample size:** 87,092 events come from only **81 unique players** — player-level generalization is limited until far more players are collected.
+- **Target proxy vs. true churn:** `final_step < 5` measures **storyline drop-off**, not true retention. A social player who never touches the storyline is labeled as dropped. Next step: redefine churn with a real inactivity window (e.g., 7-day no-return) once multi-week data accumulates.
+- **A/B test is design-only:** Live randomization needs persistent player-level assignment (`player_hash % 2`) to prevent cross-variant contamination.
+- **Data-quality catches:** `is_afk` logged `0 (0.0%)` (check `AFKHandler` attribute name), and Story Steps `4–5` have `0` rows in this window.
+- **Collector security:** `collector.py` fails closed (`503` if `INGEST_TOKEN` is unset, `401` on invalid token).
 
 ---
 
