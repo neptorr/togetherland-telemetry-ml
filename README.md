@@ -42,9 +42,9 @@ Splitting by `player_hash` (`GroupShuffleSplit`) to prevent player leakage, my f
   - `x_spread` (`0.047`) & `z_spread` (`0.017`) — early movement/exploration
   - `early_samples` (`0.042`) — early session engagement
 
-![Stage 3 ML — DBSCAN Hangout Discovery & Churn Leakage Audit](assets/stage3_ml_summary.png)
+![DBSCAN Hangout Discovery & Churn Leakage Audit](assets/ml_hangouts_churn.png)
 
-![Stage 4 — SHAP Explainability: Diagnosing Target Leakage](assets/stage4_shap_importance.png)
+![SHAP Explainability: Diagnosing Target Leakage](assets/shap_leakage_audit.png)
 
 ### 3. Product Insights from the Live Logs
 - **Storyline Step 1 bottleneck:** Step 1 accounts for the bulk of position dwell time (`60,247` rows across all samples) and triggered **626 `stuck` hints** from *Rain* (56.7% of all `1,104` hints).
@@ -67,12 +67,12 @@ Roblox Studio / Live Servers (Luau)
 Supabase PostgreSQL (`public.telemetry_events`, RLS enabled, JSONB `meta`)
         ▼
 Python Pipeline
-  ├── stage4_pull_from_supabase.py     — paginated REST pull → JSONL + Parquet (16.9× smaller)
-  ├── stage2_eda_spatial.py            — float cleaning, speed/teleport anomaly check, dwell-time map
-  ├── stage3_ml_hangouts_and_churn.py  — DBSCAN hangout clustering + player-split RandomForest churn
-  ├── stage4_explain_and_abtest.py     — SHAP global/local explanations + z-test & power analysis
-  ├── generate_assets.py               — generates anonymized aggregate charts in assets/
-  └── collector.py                     — optional FastAPI collector if self-hosting
+  ├── pull_supabase.py         — paginated REST pull → JSONL + Parquet (16.9× smaller)
+  ├── eda_spatial.py           — float cleaning, speed/teleport anomaly check, dwell-time map
+  ├── train_hangouts_churn.py  — DBSCAN hangout clustering + player-split RandomForest churn
+  ├── explain_and_abtest.py    — SHAP global/local explanations + z-test & power analysis
+  ├── generate_assets.py       — generates anonymized aggregate charts in assets/
+  └── collector.py             — optional FastAPI collector if self-hosting
 ```
 
 ---
@@ -82,14 +82,15 @@ Python Pipeline
 ```powershell
 pip install -r requirements.txt
 
-# 1. Pull live telemetry from Supabase (optional — requires your own key)
+# 1. Pull live telemetry from Supabase (optional — requires your own URL & key)
+$env:SUPABASE_URL="https://<your-project>.supabase.co"
 $env:SUPABASE_KEY="YOUR_SUPABASE_KEY"
-python stage4_pull_from_supabase.py
+python pull_supabase.py
 
 # 2. Run EDA, ML, Explainability & A/B test scripts
-python stage2_eda_spatial.py
-python stage3_ml_hangouts_and_churn.py
-python stage4_explain_and_abtest.py
+python eda_spatial.py
+python train_hangouts_churn.py
+python explain_and_abtest.py
 
 # 3. Regenerate README charts (requires data/events.jsonl)
 python generate_assets.py

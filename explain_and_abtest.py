@@ -1,18 +1,8 @@
 """
-Stage 4B: Model Explainability (SHAP) + A/B Test Evaluation for Togetherland
-----------------------------------------------------------------------------
-What you learn here:
-  1. Global vs. Local Explainability:
-     - Global: which features matter most across all players?
-     - Local: WHY did the model predict high drop-off risk for THIS player?
-     Uses SHAP TreeExplainer when installed (with clean fallback to permutation
-     importance if shap isn't installed).
+SHAP explainability for the early drop-off model plus two-proportion z-test
+and power analysis helpers for Chapter 1 Step 1 A/B testing.
 
-  2. A/B Testing (Causal Decision-Making):
-     - Suppose you change Chapter 1 Step 1 (e.g., clearer lantern trail / hint).
-     - Split NEW players 50/50 (deterministic hash of player_hash % 2 -> A or B).
-     - Compute required sample size (power analysis), conversion uplift,
-       95% confidence interval, and two-proportion z-test p-value.
+Uses SHAP TreeExplainer when installed and falls back to permutation importance.
 """
 
 from pathlib import Path
@@ -24,8 +14,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.inspection import permutation_importance
 from sklearn.model_selection import GroupShuffleSplit
 
-# Reuse Stage 3 loader so this works on LIVE data or synthetic demo seamlessly
-from stage3_ml_hangouts_and_churn import load_or_simulate
+# Reuse shared data loader from train_hangouts_churn.py
+from train_hangouts_churn import load_or_simulate
 
 OUT_DIR = Path(__file__).parent / "outputs"
 OUT_DIR.mkdir(exist_ok=True)
@@ -116,7 +106,7 @@ def explain_model(sess: pd.DataFrame, feature_cols: list[str]):
         plt.xlabel("Mean |SHAP value| (impact on predicted probability)")
         plt.grid(True, axis="x", alpha=0.3)
         plt.tight_layout()
-        out_path = OUT_DIR / "stage4_shap_importance.png"
+        out_path = OUT_DIR / "shap_importance.png"
         plt.savefig(out_path, dpi=150)
         print(f"Saved SHAP chart to: {out_path}")
 

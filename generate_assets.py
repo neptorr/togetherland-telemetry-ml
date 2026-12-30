@@ -134,7 +134,7 @@ def make_ml_and_leakage_audit(df: pd.DataFrame):
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5.8))
     fig.suptitle(
-        "Stage 3 ML — DBSCAN Hangout Discovery & Churn Leakage Audit (Live Data)",
+        "DBSCAN Hangout Discovery & Churn Leakage Audit (Live Data)",
         fontsize=13.5, fontweight="bold", y=0.98,
     )
 
@@ -205,7 +205,7 @@ def make_ml_and_leakage_audit(df: pd.DataFrame):
     print("[Behavioral Importances]", imp_clean.round(4).to_dict())
 
     plt.tight_layout(rect=[0, 0, 1, 0.93])
-    out = ASSETS_DIR / "stage3_ml_summary.png"
+    out = ASSETS_DIR / "ml_hangouts_churn.png"
     plt.savefig(out, dpi=150, facecolor=fig.get_facecolor())
     plt.close(fig)
     print(f"Saved {out}")
@@ -215,7 +215,7 @@ def make_ml_and_leakage_audit(df: pd.DataFrame):
         import shap
 
         fig, (axl, axr) = plt.subplots(1, 2, figsize=(13, 4.8))
-        fig.suptitle("Stage 4 — SHAP Explainability: Diagnosing Target Leakage", fontsize=13.5, fontweight="bold", y=0.98)
+        fig.suptitle("SHAP Explainability: Diagnosing Target Leakage", fontsize=13.5, fontweight="bold", y=0.98)
 
         for clf_m, feats, ax, title, color in [
             (clf_leaky, all_feats, axl, f"With early_step (AUC={auc_leaky:.3f} — Leaky Proxy!)", "#f97316"),
@@ -234,7 +234,7 @@ def make_ml_and_leakage_audit(df: pd.DataFrame):
             ax.grid(True, axis="x")
 
         plt.tight_layout(rect=[0, 0, 1, 0.92])
-        out_shap = ASSETS_DIR / "stage4_shap_importance.png"
+        out_shap = ASSETS_DIR / "shap_leakage_audit.png"
         plt.savefig(out_shap, dpi=150, facecolor=fig.get_facecolor())
         plt.close(fig)
         print(f"Saved {out_shap}")

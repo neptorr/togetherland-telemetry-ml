@@ -1,12 +1,9 @@
 """
-Stage 2: EDA & Spatial Telemetry Analysis for Togetherland
-----------------------------------------------------------
-What you learn here:
-  1. Loading raw JSON event logs into pandas
-  2. Cleaning IEEE 754 floating-point artifacts (e.g., 221.60000000000003 -> 221.6)
-  3. Trajectory feature engineering: dt, distance (studs), speed (studs/s)
-  4. Domain-based anomaly detection: flagging teleports vs. normal walking/sprinting
-  5. Computing dwell time per spot and plotting a 2-panel EDA figure
+Spatial telemetry EDA for Togetherland.
+
+Cleans floating-point noise from raw position logs, computes movement
+kinematics (dt, distance, speed), flags teleport spikes, summarizes dwell
+time per coordinate, and writes outputs/spatial_eda.png.
 """
 
 from pathlib import Path
@@ -64,7 +61,7 @@ print(spots.to_string(index=False))
 
 # 5. Visualization: 2-panel Spatial + Kinematics plot
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
-fig.suptitle("Togetherland — Stage 2 Spatial EDA (Sample Session)", fontsize=13, fontweight="bold")
+fig.suptitle("Togetherland — Spatial EDA (Sample Session)", fontsize=13, fontweight="bold")
 
 # Left panel: X-Z top-down map with dwell-time bubbles
 for i in range(1, len(pos)):
@@ -115,6 +112,6 @@ ax2.grid(True, alpha=0.3)
 ax2.legend(loc="best")
 
 plt.tight_layout()
-out_path = OUT_DIR / "stage2_spatial_eda.png"
+out_path = OUT_DIR / "spatial_eda.png"
 plt.savefig(out_path, dpi=150)
 print(f"\nSaved plot to: {out_path}")

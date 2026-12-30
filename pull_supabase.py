@@ -1,15 +1,10 @@
 """
-Stage 4A: Pull Live Telemetry From Supabase -> Local Parquet + JSONL
---------------------------------------------------------------------
-What you learn here:
-  1. Never hardcode API keys in Python — load from environment variable
-  2. Paginate REST API responses cleanly (PostgREST defaults to 1,000 rows/page)
-  3. Archive to Parquet (columnar, ~10x smaller than Postgres/CSV, super fast in pandas)
-  4. Write data/events.jsonl so Stage 3 ML automatically runs on LIVE data
+Pull live telemetry from Supabase PostgreSQL into local JSONL and Parquet files.
 
 Usage (PowerShell):
+    $env:SUPABASE_URL="https://<your-project>.supabase.co"
     $env:SUPABASE_KEY="YOUR_SECRET_OR_SERVICE_ROLE_KEY"
-    python stage4_pull_from_supabase.py
+    python pull_supabase.py
 """
 
 import json
@@ -19,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-SUPABASE_URL = "https://wmgdltbfmofpxmbeeqlw.supabase.co"
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 TABLE_NAME = "telemetry_events"
 PAGE_SIZE = 1000
 
@@ -62,10 +57,13 @@ def fetch_all_rows(api_key: str) -> list[dict]:
 
 def main():
     api_key = os.environ.get("SUPABASE_KEY", "").strip()
-    if not api_key:
+    if not SUPABASE_URL or not api_key:
         raise SystemExit(
-            "Missing SUPABASE_KEY environment variable.\n"
-            'In PowerShell run:\n  $env:SUPABASE_KEY="your_key"\n  python stage4_pull_from_supabase.py'
+            "Missing SUPABASE_URL or SUPABASE_KEY environment variable.\n"
+            "In PowerShell run:\n"
+            '  $env:SUPABASE_URL="https://<your-project>.supabase.co"\n'
+            '  $env:SUPABASE_KEY="your_key"\n'
+            "  python pull_supabase.py"
         )
 
     rows = fetch_all_rows(api_key)
@@ -73,7 +71,7 @@ def main():
         print("No rows found in telemetry_events yet.")
         return
 
-    # 1. Save JSONL (picked up automatically by stage3_ml_hangouts_and_churn.py)
+    # Save JSONL for downstream analysis scripts
     with JSONL_PATH.open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")

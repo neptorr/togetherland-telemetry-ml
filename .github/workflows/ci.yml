@@ -22,9 +22,9 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Syntax check
-        run: python -m py_compile stage2_eda_spatial.py stage3_ml_hangouts_and_churn.py stage4_explain_and_abtest.py stage4_pull_from_supabase.py generate_assets.py collector.py
+        run: python -m py_compile eda_spatial.py train_hangouts_churn.py explain_and_abtest.py pull_supabase.py generate_assets.py collector.py
 
-      - name: Run Stage 2 EDA smoke test (sample_events.json)
+      - name: Run spatial EDA smoke test (sample_events.json)
         env:
           MPLBACKEND: Agg
-        run: python stage2_eda_spatial.py
+        run: python eda_spatial.py

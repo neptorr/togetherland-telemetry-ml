@@ -1,23 +1,9 @@
 """
-Stage 3: Machine Learning on Togetherland Spatial + Storyline Data
-------------------------------------------------------------------
-Covers two core MSc Data Science workflows:
-  Part A — Unsupervised Learning (DBSCAN):
-           Automatically discover organic hangout zones from (x, z) coordinates.
-           Why DBSCAN > K-Means for maps?
-             - Doesn't force you to guess K (number of hangout spots)
-             - Finds arbitrary shapes (paths, plazas, cafés)
-             - Labels lone wanderers / outliers as noise (-1)
+Hangout zone clustering (DBSCAN) and early drop-off modeling (RandomForest).
 
-  Part B — Supervised Learning (Churn / Chapter Drop-off Prediction):
-           Engineer one feature row per session, split by PLAYER (GroupShuffleSplit)
-           to prevent data leakage, train a RandomForest classifier, and inspect
-           ROC-AUC + feature importance.
-
-Data source priority:
-  1. data/events.jsonl  (live data from collector.py)
-  2. If fewer than 100 rows exist yet, generates a clearly labeled SYNTHETIC
-     demo dataset matching Togetherland's exact schema so you can run & learn now.
+Reads live rows from data/events.jsonl when >= 100 rows are present, otherwise
+generates a synthetic fallback matching the Togetherland schema so the script
+remains runnable offline.
 """
 
 from pathlib import Path
@@ -175,7 +161,7 @@ def run_churn_model(pos: pd.DataFrame, ax):
     y = sess["churned_early"]
     groups = sess["player_hash"]
 
-    # CRITICAL MSc concept: GroupShuffleSplit by player_hash (never split rows randomly across the same player!)
+    # Split by player_hash so the same player never appears in both train and test.
     splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
     train_idx, test_idx = next(splitter.split(X, y, groups))
 
@@ -206,13 +192,13 @@ def main():
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5))
     tag = "SYNTHETIC DEMO" if is_synthetic else "LIVE TOGETHERLAND DATA"
-    fig.suptitle(f"Togetherland — Stage 3 ML Pipeline ({tag})", fontsize=13, fontweight="bold")
+    fig.suptitle(f"Togetherland — Hangouts & Churn Pipeline ({tag})", fontsize=13, fontweight="bold")
 
     run_dbscan(main_pos, ax1)
     run_churn_model(pos, ax2)
 
     plt.tight_layout()
-    out_path = OUT_DIR / "stage3_ml_summary.png"
+    out_path = OUT_DIR / "ml_hangouts_churn.png"
     plt.savefig(out_path, dpi=150)
     print(f"\nSaved ML summary figure to: {out_path}")
 
