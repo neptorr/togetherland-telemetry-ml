@@ -29,6 +29,16 @@ I built this as a hands-on Data Science & AI project to practice real data engin
 
 ---
 
+## What the Data Actually Showed
+
+- **It’s a social hangout first:** 75.7% of playtime happened near another player, and being around others was the strongest honest predictor of sticking past Step 5.
+- **Step 1 is where players get stuck:** Most dwell time sat on Step 1, and Rain fired 626 `stuck` hints there (over half of all hints). Making Step 1 clearer is the easiest win to test next.
+- **Players rarely leave the Main Hub:** 97.3% of rows were on `Main`, with `CozyIsland` leading the side islands. Better signposts or quick nudges could drive more exploration.
+- **Guitar carries the music:** 347 of 372 music plays (93%) came from Guitar (Hindi and English), while `DJZone` had 25 and `PavilionPiano` had 0.
+- **Two quick bugs caught for free:** `is_afk` stayed at 0% (likely a mismatched attribute name in `AFKHandler`), and Story Steps 4–5 had 0 rows in this window.
+
+---
+
 ## Key Findings & Real ML Results
 
 ### 1. Spatial Hangout Discovery (`DBSCAN`)
