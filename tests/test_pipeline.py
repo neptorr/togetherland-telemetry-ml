@@ -48,6 +48,25 @@ class TestFeaturesAndCI(unittest.TestCase):
         self.assertAlmostEqual(lo, 1.0, places=3)
         self.assertAlmostEqual(hi, 1.0, places=3)
 
+    def test_cluster_bootstrap_auc_ci_groups(self):
+        y = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+        p = np.array([0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9])
+        groups = np.array(["p1", "p1", "p2", "p2", "p3", "p3", "p4", "p4"])
+        lo, hi = bootstrap_auc_ci(y, p, groups=groups, n_boot=200)
+        self.assertAlmostEqual(lo, 1.0, places=3)
+        self.assertAlmostEqual(hi, 1.0, places=3)
+
+    def test_grouped_cv_no_player_overlap(self):
+        from sklearn.model_selection import StratifiedGroupKFold
+        df, _ = load_or_simulate()
+        pos = df[df["event_type"] == "pos_sample"].copy()
+        sess = build_session_features(pos)
+        cv = StratifiedGroupKFold(n_splits=5)
+        for tr_idx, te_idx in cv.split(sess[["early_samples"]], sess["churned_early"], sess["player_hash"]):
+            train_players = set(sess["player_hash"].iloc[tr_idx])
+            test_players = set(sess["player_hash"].iloc[te_idx])
+            self.assertEqual(len(train_players & test_players), 0)
+
 
 class TestCollectorAuth(unittest.TestCase):
     def test_collector_fails_closed_without_token(self):

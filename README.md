@@ -49,9 +49,10 @@ Splitting by `player_hash` to prevent player leakage, my first model achieved a 
 - **`early_step`** dominated with mean `|SHAP| = 0.475` (every other feature was `≤ 0.011`) — a classic **target-leakage proxy**, because returning players *already* have `StoryStep >= 5` saved at `ts = 0`!
 - After removing `early_step`, a single `GroupShuffleSplit` gave **`ROC-AUC = 0.674`**, showing `avg_nearby` (`0.054`), `x_spread` (`0.047`), and `early_samples` (`0.042`) as the top behavioral signals.
 - **Checking variance with 5-fold `StratifiedGroupKFold` (`n_sessions=292, n_players=81`):**
-  - `LogisticRegression` baseline: **`0.541 ± 0.112`** (pooled OOF 95% CI: `[0.334, 0.493]`)
-  - `RandomForest`: **`0.568 ± 0.120`** (pooled OOF 95% CI: `[0.393, 0.567]`)
-  - The wide confidence intervals show that the single-split `0.674` was optimistic — with only 81 unique players, early 16-second features alone are **not yet reliable enough for production prediction**.
+  - `LogisticRegression` baseline: **`0.541 ± 0.112`** (player-cluster 95% CI: `[0.295, 0.638]`)
+  - `RandomForest`: **`0.568 ± 0.120`** (player-cluster 95% CI: `[0.323, 0.723]`)
+  - Player-level cluster bootstrap keeps each player’s sessions together, giving a much wider — and more honest — CI than resampling sessions independently. Both intervals span `0.50`, so **neither model is ready to deploy** and the `+0.027` gap isn't convincing.
+- **Aligned OOF `SHAP` (`explain_and_abtest.py`, same 5-fold CV):** `avg_nearby` (`0.040`), `z_spread` (`0.040`), `max_nearby` (`0.038`), `early_samples` (`0.037`), `x_spread` (`0.034`), `unique_realms` (`0.000`).
 
 ![DBSCAN Hangout Discovery & Churn Leakage Audit](assets/ml_hangouts_churn.png)
 

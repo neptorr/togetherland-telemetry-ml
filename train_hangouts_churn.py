@@ -117,16 +117,38 @@ def run_dbscan(pos: pd.DataFrame, ax) -> pd.DataFrame:
     return pos
 
 
-def bootstrap_auc_ci(y_true: np.ndarray, y_prob: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
-    """95% bootstrap confidence interval for ROC-AUC to reflect small-sample uncertainty."""
+def bootstrap_auc_ci(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    groups: np.ndarray | None = None,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """95% bootstrap confidence interval for ROC-AUC.
+
+    When `groups` (e.g., player_hash) is provided, performs a cluster bootstrap
+    by resampling unique players with replacement and keeping each player's
+    sessions together so correlated sessions don't artificially narrow the CI.
+    """
     rng = np.random.default_rng(seed)
     scores = []
-    n = len(y_true)
-    for _ in range(n_boot):
-        idx = rng.integers(0, n, size=n)
-        if len(np.unique(y_true[idx])) < 2:
-            continue
-        scores.append(roc_auc_score(y_true[idx], y_prob[idx]))
+    if groups is None:
+        n = len(y_true)
+        for _ in range(n_boot):
+            idx = rng.integers(0, n, size=n)
+            if len(np.unique(y_true[idx])) < 2:
+                continue
+            scores.append(roc_auc_score(y_true[idx], y_prob[idx]))
+    else:
+        groups_arr = np.asarray(groups)
+        unique_groups = np.unique(groups_arr)
+        group_to_idx = {g: np.where(groups_arr == g)[0] for g in unique_groups}
+        for _ in range(n_boot):
+            sampled = rng.choice(unique_groups, size=len(unique_groups), replace=True)
+            idx = np.concatenate([group_to_idx[g] for g in sampled])
+            if len(np.unique(y_true[idx])) < 2:
+                continue
+            scores.append(roc_auc_score(y_true[idx], y_prob[idx]))
     if not scores:
         return (float("nan"), float("nan"))
     return (float(np.percentile(scores, 2.5)), float(np.percentile(scores, 97.5)))
@@ -222,8 +244,8 @@ def run_churn_model(pos: pd.DataFrame, ax):
             if name == "RandomForest":
                 rf_importances.append(model.feature_importances_)
 
-        ci_lo, ci_hi = bootstrap_auc_ci(y[valid_mask], oof_prob[valid_mask])
-        print(f"  {name:20s}: ROC-AUC = {np.mean(fold_aucs):.3f} ± {np.std(fold_aucs):.3f} (OOF 95% CI: [{ci_lo:.3f}, {ci_hi:.3f}])")
+        ci_lo, ci_hi = bootstrap_auc_ci(y[valid_mask], oof_prob[valid_mask], groups=groups.to_numpy()[valid_mask])
+        print(f"  {name:20s}: ROC-AUC = {np.mean(fold_aucs):.3f} ± {np.std(fold_aucs):.3f} (Player-cluster 95% CI: [{ci_lo:.3f}, {ci_hi:.3f}])")
         if name == "RandomForest":
             rf_oof_prob = oof_prob
             rf_valid = valid_mask

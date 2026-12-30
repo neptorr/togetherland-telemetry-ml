@@ -12,10 +12,10 @@ import matplotlib.pyplot as plt
 from scipy import stats
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.inspection import permutation_importance
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import StratifiedGroupKFold
 
-# Reuse shared data loader from train_hangouts_churn.py
-from train_hangouts_churn import load_or_simulate
+# Reuse shared data loader and feature builder from train_hangouts_churn.py
+from train_hangouts_churn import build_session_features, load_or_simulate
 
 OUT_DIR = Path(__file__).parent / "outputs"
 OUT_DIR.mkdir(exist_ok=True)
@@ -23,28 +23,8 @@ OUT_DIR.mkdir(exist_ok=True)
 
 def build_session_table(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     pos = df[df["event_type"] == "pos_sample"].copy()
-    early = pos[pos["ts"] <= 16.0].copy()
-
-    sess = early.groupby(["session_id", "player_hash"], as_index=False).agg(
-        early_samples=("ts", "count"),
-        avg_nearby=("nearby_players", "mean"),
-        max_nearby=("nearby_players", "max"),
-        x_spread=("x", "std"),
-        z_spread=("z", "std"),
-        unique_realms=("realm", "nunique"),
-        early_step=("story_step", "max"),
-    )
-    sess["x_spread"] = sess["x_spread"].fillna(0.0)
-    sess["z_spread"] = sess["z_spread"].fillna(0.0)
-
-    if "churned_early" not in pos.columns:
-        max_steps = pos.groupby("session_id")["story_step"].max().reset_index(name="final_step")
-        sess = sess.merge(max_steps, on="session_id", how="left")
-        sess["churned_early"] = (sess["final_step"] < 5).astype(int)
-    else:
-        targets = pos.groupby("session_id")["churned_early"].first().reset_index()
-        sess = sess.merge(targets, on="session_id", how="left")
-
+    sess = build_session_features(pos)
+    # Behavioral-only features match train_hangouts_churn.py (early_step excluded to prevent leakage).
     feature_cols = [
         "early_samples",
         "avg_nearby",
@@ -52,57 +32,56 @@ def build_session_table(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
         "x_spread",
         "z_spread",
         "unique_realms",
-        "early_step",
     ]
     return sess, feature_cols
 
 
 def explain_model(sess: pd.DataFrame, feature_cols: list[str]):
-    print("=== Part 1: Model Explainability ===")
+    print("=== Part 1: Model Explainability (5-fold StratifiedGroupKFold OOF SHAP) ===")
     n_players = sess["player_hash"].nunique()
     n_classes = sess["churned_early"].nunique()
     if n_players < 10 or n_classes < 2:
         print(
             f"[INFO] Skipped safely: found {n_players} unique player(s) and {n_classes} label class(es).\n"
-            "       Supervised churn + SHAP needs ≥10 unique players and both outcomes (Completed & Dropped).\n"
+            "       Supervised churn + SHAP needs ≥10 unique players and both outcomes.\n"
             "       Keep collecting live sessions from Togetherland, then re-run!"
         )
         return
 
     X = sess[feature_cols]
-    y = sess["churned_early"]
+    y = sess["churned_early"].to_numpy()
     groups = sess["player_hash"]
 
-    splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
-    train_idx, test_idx = next(splitter.split(X, y, groups))
-    X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-    y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+    n_splits = min(5, n_players)
+    cv = StratifiedGroupKFold(n_splits=n_splits)
 
-    clf = RandomForestClassifier(n_estimators=200, random_state=42, class_weight="balanced")
-    clf.fit(X_train, y_train)
-
-    print("=== Part 1: Model Explainability ===")
     try:
         import shap
 
-        explainer = shap.TreeExplainer(clf)
-        shap_vals = explainer.shap_values(X_test)
-        # Handle both shap output shapes across versions (list vs 3D ndarray)
-        if isinstance(shap_vals, list):
-            sv_dropped = shap_vals[1]
-        elif shap_vals.ndim == 3:
-            sv_dropped = shap_vals[:, :, 1]
-        else:
-            sv_dropped = shap_vals
+        oof_shap = np.zeros((len(sess), len(feature_cols)))
+        oof_probs = np.zeros(len(sess))
+        valid_mask = np.zeros(len(sess), dtype=bool)
 
-        mean_abs = np.abs(sv_dropped).mean(axis=0)
+        for tr_idx, te_idx in cv.split(X, y, groups):
+            if len(np.unique(y[tr_idx])) < 2 or len(np.unique(y[te_idx])) < 2:
+                continue
+            clf = RandomForestClassifier(n_estimators=200, random_state=42, class_weight="balanced")
+            clf.fit(X.iloc[tr_idx], y[tr_idx])
+            explainer = shap.TreeExplainer(clf)
+            shap_vals = explainer.shap_values(X.iloc[te_idx])
+            sv_dropped = shap_vals[1] if isinstance(shap_vals, list) else (shap_vals[:, :, 1] if shap_vals.ndim == 3 else shap_vals)
+            oof_shap[te_idx] = sv_dropped
+            oof_probs[te_idx] = clf.predict_proba(X.iloc[te_idx])[:, 1]
+            valid_mask[te_idx] = True
+
+        mean_abs = np.abs(oof_shap[valid_mask]).mean(axis=0)
         imp = pd.Series(mean_abs, index=feature_cols).sort_values()
-        print("Mean |SHAP| impact on Early Drop-off probability:")
+        print("Mean |OOF SHAP| impact on Storyline Drop-off Proxy probability:")
         print(imp.round(4).to_string())
 
         plt.figure(figsize=(8, 4.5))
         imp.plot(kind="barh", color="#7c3aed")
-        plt.title("SHAP Global Feature Impact — Early Drop-Off Risk")
+        plt.title("OOF SHAP Global Feature Impact (5-fold StratifiedGroupKFold)")
         plt.xlabel("Mean |SHAP value| (impact on predicted probability)")
         plt.grid(True, axis="x", alpha=0.3)
         plt.tight_layout()
@@ -110,18 +89,24 @@ def explain_model(sess: pd.DataFrame, feature_cols: list[str]):
         plt.savefig(out_path, dpi=150)
         print(f"Saved SHAP chart to: {out_path}")
 
-        # Local explanation for the highest-risk player in test set
-        probs = clf.predict_proba(X_test)[:, 1]
-        worst_i = int(np.argmax(probs))
-        print(f"\nLocal explanation for highest-risk test session (p_drop={probs[worst_i]:.2f}):")
-        contrib = pd.Series(sv_dropped[worst_i], index=feature_cols).sort_values(ascending=False)
+        valid_indices = np.where(valid_mask)[0]
+        worst_i = int(valid_indices[np.argmax(oof_probs[valid_mask])])
+        print(f"\nLocal OOF explanation for highest-risk session (p_drop={oof_probs[worst_i]:.2f}):")
+        contrib = pd.Series(oof_shap[worst_i], index=feature_cols).sort_values(ascending=False)
         for feat, val in contrib.items():
             direction = "INCREASES risk" if val > 0 else "REDUCES risk"
-            print(f"  {feat:15s} = {X_test.iloc[worst_i][feat]:6.2f} -> {val:+.3f} ({direction})")
+            print(f"  {feat:15s} = {X.iloc[worst_i][feat]:6.2f} -> {val:+.3f} ({direction})")
     except ImportError:
         print("[INFO] 'shap' not installed; falling back to Permutation Importance.")
-        perm = permutation_importance(clf, X_test, y_test, n_repeats=15, random_state=42, scoring="roc_auc")
-        imp = pd.Series(perm.importances_mean, index=feature_cols).sort_values()
+        fold_imps = []
+        for tr_idx, te_idx in cv.split(X, y, groups):
+            if len(np.unique(y[tr_idx])) < 2 or len(np.unique(y[te_idx])) < 2:
+                continue
+            clf = RandomForestClassifier(n_estimators=200, random_state=42, class_weight="balanced")
+            clf.fit(X.iloc[tr_idx], y[tr_idx])
+            perm = permutation_importance(clf, X.iloc[te_idx], y[te_idx], n_repeats=10, random_state=42, scoring="roc_auc")
+            fold_imps.append(perm.importances_mean)
+        imp = pd.Series(np.mean(fold_imps, axis=0), index=feature_cols).sort_values()
         print(imp.round(4).to_string())
 
 
