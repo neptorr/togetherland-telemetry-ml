@@ -85,10 +85,10 @@ def make_overview_dashboard(df: pd.DataFrame):
     ax.set_yscale("log")
     stuck_cnt = int((df["event_type"] == "guide_hint").sum())
     ax.text(
-        0.98, 0.88,
+        0.58, 0.90,
         f"Step 1: {step_counts.get(1, 0):,} samples\n626 'stuck' AI hints fired\n(total hints: {stuck_cnt:,})",
         transform=ax.transAxes,
-        ha="right", va="top", fontsize=8.5,
+        ha="center", va="top", fontsize=8.5,
         bbox=dict(boxstyle="round,pad=0.4", facecolor="#0f172a", edgecolor="#f97316", alpha=0.9),
     )
     ax.grid(True, axis="y")
@@ -105,7 +105,7 @@ def make_overview_dashboard(df: pd.DataFrame):
     for i, v in enumerate(music_s.values):
         ax.text(v + 3, i, f"{v}", va="center", fontsize=9, color="#e2e8f0")
     nearby_pct = (pos["nearby_players"].fillna(0) > 0).mean() * 100
-    ax.set_title(f"Top Music Channels (n={len(music):,} plays) | Social Proximity: {nearby_pct:.1f}%", fontweight="bold")
+    ax.set_title(f"Top Music Channels (n={len(music):,}) | Near Others: {nearby_pct:.1f}%", fontweight="bold")
     ax.set_xlabel("Play Events")
     ax.set_xlim(0, music_s.max() * 1.18)
     ax.grid(True, axis="x")
