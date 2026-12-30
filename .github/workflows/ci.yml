@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Syntax check
+        run: python -m py_compile stage2_eda_spatial.py stage3_ml_hangouts_and_churn.py stage4_explain_and_abtest.py stage4_pull_from_supabase.py generate_assets.py collector.py
+
+      - name: Run Stage 2 EDA smoke test (sample_events.json)
+        env:
+          MPLBACKEND: Agg
+        run: python stage2_eda_spatial.py
